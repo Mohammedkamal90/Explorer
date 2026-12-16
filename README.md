@@ -31,7 +31,15 @@ npm start -- --network bsc --rpc 'https://your-bsc-rpc.example'
 
 After validating RPC connectivity and chain ID, the CLI prints `LAST_BLOCK: <number>`, then prompts for `BLOCK_RANGE_FROM:` and `BLOCK_RANGE_TO:`. Enter decimal block numbers with `0 <= from <= to <= LAST_BLOCK`. You can pass `--from-block <number> --to-block <number>` to avoid the prompts.
 
-Networks: `bsc`, `ethereum`, `base`, `arbitrum`, `optimism`, `polygon`. Reports are written to `/run/media/glitch/Glitch/BUG-Bounty/PRIVATE/Deployed/Token/token-discovery-<network>-<UTC-date>.md`. Use a private RPC with historical state/log support for broad scans. `--chunk-size 2000` is optional; the scanner reduces its chunk after RPC range errors and keeps the accepted size. It backs off and retries rate limits without reducing the chunk, reports progress, and preserves completed chunks if a later call fails.
+Each scan creates a durable checkpoint under the report directory's `.checkpoints/<session-id>/` folder. The terminal prints `RESUME_SESSION: <session-id>`. Pair logs are checkpointed by completed block chunk; balance outcomes and token details are saved as append-only journals. To resume an interrupted session using the same or a different endpoint, validate the replacement RPC for the same chain and run:
+
+```sh
+npm start -- --network bsc --rpc 'https://your-working-bsc-rpc.example' --resume latest
+```
+
+Use `--resume <session-id>` to resume a specific session. `latest` selects the newest incomplete session for the selected network. The resume path keeps the saved block range and balance snapshot, verifies that the endpoint can reach those blocks, and skips completed chunks, pair checks, and token lookups. RPC URLs are not stored in checkpoints. Completed sessions are marked complete and cannot be resumed.
+
+Networks: `bsc`, `ethereum`, `base`, `arbitrum`, `optimism`, `polygon`. Reports are written to `/run/media/glitch/Glitch/BUG-Bounty/PRIVATE/Deployed/Token/token-discovery-<network>-<UTC-date>.md`. Use a private RPC with historical state/log support for broad scans. `--chunk-size 2000` is optional; the scanner reduces its chunk after RPC range errors and keeps the accepted size. It backs off and retries rate limits without reducing the chunk, reports progress, and checkpoints each completed range so a later run can continue.
 
 ## Report example
 
@@ -61,9 +69,10 @@ Values below are placeholders showing the generated layout; the program does not
 | --- | ------------ | ------ | ------------- | ------ | ------------- | ------------ | ---------------- |
 | <DEX> V2 | <pair> | <token0> | <balance at snapshot block> | <token1> | <balance at snapshot block> | <block> | <transaction> |
 
-The report includes a pair and its tokens only when both underlying token balances are known and greater than zero at the recorded balance snapshot block. On BSC, it also excludes a pair if its WBNB, BEP-20 ETH, or listed Wormhole WETH balance is below 10 tokens, or its USDT, BUSD, or USDC balance is below 10,000 tokens (nominal $1 each). This filter uses only on-chain `balanceOf` and token `decimals()` calls; it does not use price feeds. Unknown balances or decimals do not trigger the dead-pair exclusion. Other networks do not apply this BSC-address-specific filter. If `decimals()` fails, a nonzero raw balance is still included and labeled as raw units.
+The report includes a pair only when both token balances are known and greater than zero at the recorded snapshot block. Across supported networks, configured stablecoin contracts (USDT, USDC, BUSD, DAI and bridged variants) must exceed 10,000 tokens, nominally $10,000 at a $1 peg; configured WBNB, WETH, and ETH contracts and all other tokens must exceed 10 tokens. These thresholds use chain-specific contract addresses and on-chain `balanceOf`/`decimals()` calls, with no price feeds. If either token balance is zero, below its minimum, or unknown, the pair is omitted. Tokens appearing only in omitted pairs are not reported. If `decimals()` fails, the balance is shown in raw units but cannot meet a minimum.
 
-In the final report, associated pairs are grouped under WBNB, USDT, BUSD, USDC, ETH, and Wormhole WETH when either token matches that BSC token address. Pairs without one of these tokens appear under `Other pairs`. A pair containing two listed tokens appears under both matching groups.
+In the final report, associated pairs are grouped by configured stablecoin or WBNB/WETH/ETH token contract addresses for the selected network. Pairs without a configured asset appear under `Other pairs`. A pair containing multiple configured assets appears in each matching group.
+Pairs in every Associated Pairs group, including `Other pairs`, must meet the same two-token minimum rule. Both balances must be above their applicable thresholds; unknown balances or decimals do not pass.
 ```
 
 ## Network/factory sources

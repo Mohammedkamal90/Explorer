@@ -5,6 +5,7 @@ export type Verification='Verified'|'Unverified'|'Unknown';export type ProxyStat
 export type ContractInfo={verification:Verification;proxy:ProxyStatus;deploymentTimestamp:number|null;ageDays:number|null};
 type ScanResult={SourceCode?:string;Proxy?:string;Implementation?:string};
 const zero='0x0000000000000000000000000000000000000000';
+function isTransientRpcFailure(error:unknown):boolean{const e=error as {code?:string;shortMessage?:string;message?:string;info?:{error?:{message?:string};responseStatus?:string}};const text=`${e?.shortMessage??''} ${e?.message??''} ${e?.info?.error?.message??''} ${e?.info?.responseStatus??''}`;return ['SERVER_ERROR','NETWORK_ERROR','TIMEOUT','ECONNRESET','ETIMEDOUT'].includes(e?.code??'')||/compute units|rate.?limit|too many requests|throttl|\b429\b|timeout|temporar|socket|\b5\d\d\b/i.test(text)}
 export function classifyVerification(row:ScanResult|undefined,message=''):Verification{return row?(row.SourceCode&&row.SourceCode!=='Contract source code not verified'?'Verified':'Unverified'):(message.toLowerCase().includes('not verified')?'Unverified':'Unknown');}
 export function classifyProxy(row:ScanResult|undefined):ProxyStatus{if(!row)return'Unknown';if(row.Proxy==='1'&&row.Implementation&&row.Implementation.toLowerCase()!==zero)return'Proxy';if(row.Proxy==='0')return'Implementation';return'Unknown';}
 async function api(url:URL):Promise<any>{const r=await fetch(url,{signal:AbortSignal.timeout(8000)});if(!r.ok)throw new Error(`Explorer HTTP ${r.status}`);return r.json();}
@@ -22,9 +23,9 @@ export async function findCreationTimestamp(provider:JsonRpcProvider,address:str
   const top=await provider.getBlockNumber();const n=await findDeploymentBlock(provider,address,top);const block=await provider.getBlock(n,true);if(!block)return null;
   for(const tx of block.prefetchedTransactions){if(tx.to!==null)continue;const receipt=await provider.getTransactionReceipt(tx.hash);if(receipt?.contractAddress?.toLowerCase()===address.toLowerCase())return block.timestamp;}
   const blockTag=`0x${n.toString(16)}`;
-  try{const traces=await provider.send('trace_block',[blockTag]);if(traceContainsCreatedAddress(traces,address))return block.timestamp;}catch{}
-  try{const traces=await provider.send('debug_traceBlockByNumber',[blockTag,{tracer:'callTracer'}]);if(traceContainsCreatedAddress(traces,address))return block.timestamp;}catch{}
- }catch{}
+  try{const traces=await provider.send('trace_block',[blockTag]);if(traceContainsCreatedAddress(traces,address))return block.timestamp;}catch(error){if(isTransientRpcFailure(error))throw error}
+  try{const traces=await provider.send('debug_traceBlockByNumber',[blockTag,{tracer:'callTracer'}]);if(traceContainsCreatedAddress(traces,address))return block.timestamp;}catch(error){if(isTransientRpcFailure(error))throw error}
+ }catch(error){if(isTransientRpcFailure(error))throw error}
  return null;
 }
 export async function getContractInfo(network:Network,address:string,apiKey:string|undefined,provider:JsonRpcProvider,nowSeconds=Math.floor(Date.now()/1000)):Promise<ContractInfo>{
@@ -33,7 +34,7 @@ export async function getContractInfo(network:Network,address:string,apiKey:stri
   const u=new URL(network.explorerApi);u.searchParams.set('chainid',String(network.chainId));u.searchParams.set('module','contract');u.searchParams.set('action','getsourcecode');u.searchParams.set('address',address);u.searchParams.set('apikey',apiKey);
   const d=await api(u);const row:ScanResult=Array.isArray(d.result)?d.result[0]:undefined;
   verification=classifyVerification(row,String(d.message??''));proxy=classifyProxy(row);
- }catch{}
+ }catch(error){if(isTransientRpcFailure(error))throw error}
  let ts:number|null=null;
  if(apiKey)try{
   const cu=new URL(network.explorerApi);cu.searchParams.set('chainid',String(network.chainId));cu.searchParams.set('module','contract');cu.searchParams.set('action','getcontractcreation');cu.searchParams.set('contractaddresses',address);cu.searchParams.set('apikey',apiKey);

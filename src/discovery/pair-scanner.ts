@@ -21,12 +21,12 @@ async function queryLogs(provider:JsonRpcProvider,filter:Parameters<JsonRpcProvi
 export function decodePairCreated(log:{topics:readonly string[];data:string;blockNumber:number;transactionHash:string},factory:DexFactory):Pair|null{
   try{const p=FACTORY_IFACE.parseLog({topics:log.topics,data:log.data});if(!p)return null;return{dex:factory.dex,version:factory.version,token0:String(p.args.token0),token1:String(p.args.token1),pair:String(p.args.pair),blockNumber:log.blockNumber,transactionHash:log.transactionHash};}catch{return null;}
 }
-export async function scanFactory(provider:JsonRpcProvider,factory:DexFactory,from:number,to:number,chunkSize=2000,onPairs?:(pairs:Pair[])=>void):Promise<Pair[]>{
+export async function scanFactory(provider:JsonRpcProvider,factory:DexFactory,from:number,to:number,chunkSize=2000,onProgress?:(pairs:Pair[],nextBlock:number)=>void|Promise<void>):Promise<Pair[]>{
   const out:Pair[]=[];const seen=new Set<string>();let start=from,chunk=chunkSize,chunksDone=0,smallChunkWarning=false;
   while(start<=to){let end=Math.min(to,start+chunk-1);try{
     const logs=await queryLogs(provider,{address:factory.address,fromBlock:start,toBlock:end,topics:[FACTORY_IFACE.getEvent('PairCreated')!.topicHash]});
     const batch:Pair[]=[];for(const log of logs){const p=decodePairCreated(log,factory);if(!p)continue;const key=`${p.blockNumber}:${p.transactionHash}:${p.pair.toLowerCase()}`;if(!seen.has(key)){seen.add(key);out.push(p);batch.push(p);}}
-    onPairs?.(batch);chunksDone++;start=end+1;
+    start=end+1;await onProgress?.(batch,start);chunksDone++;
     const progressEvery=Math.max(1,Math.ceil(100_000/chunk));if(chunksDone%progressEvery===0||start>to)console.log(`${factory.dex} V2: scanned through block ${end}/${to}; ${out.length} pairs found (chunk ${chunk}, ${chunksDone} requests)`);
   }catch(e){const reason=safeRpcError(e);if(isRateLimitError(e))throw new Error(`eth_getLogs remained rate limited after backoff at blocks ${start}–${end}: ${reason}`);if(chunk>1){const advertisedLimit=parseLogRangeLimit(e);chunk=advertisedLimit?Math.min(chunk-1,advertisedLimit):Math.max(1,Math.floor(chunk/2));console.warn(`eth_getLogs blocks ${start}–${end} failed (${reason}); retrying with ${chunk}-block chunks`);if(chunk<=10&&!smallChunkWarning){smallChunkWarning=true;console.warn(`At ${chunk} blocks per request, about ${Math.ceil((to-start+1)/chunk).toLocaleString()} requests remain. A higher-range RPC plan may make this scan practical.`);}continue;}throw new Error(`eth_getLogs failed at one-block range ${start}–${end}: ${reason}`);}}
   return out;
